@@ -14,6 +14,7 @@ Put all the files on any https web address, open it on your phone and choose Add
 - Exercise library with an icon for each built-in exercise, plus custom exercises
 - History with calendar, progress charts and weekly sets per muscle
 - Plate calculator for barbell lifts
+- Body weight, body fat and measurements with charts
 - kg/lb, dark and light themes
 - JSON backup and restore, CSV export
 

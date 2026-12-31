@@ -360,6 +360,15 @@ button:disabled { cursor: default; }
 .mrow b { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
 .steps { margin: 0 0 16px; padding-left: 20px; }
 .steps li { margin-bottom: 8px; }
+.now { margin: 14px 0 10px; font-variant-numeric: tabular-nums; }
+.now b { display: block; font-size: 30px; font-weight: 800; }
+.now span { color: var(--sub); font-size: 13.5px; }
+.entries .row + .row::before { left: 14px; }
+.input[type="date"] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-height: 48px; text-align: left; }
+.body-hint { font-size: 13.5px; margin-top: 14px; }
+.measures { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.measures label { min-width: 0; }
+.measures .input { width: 100%; }
 .xcard-tools { display: flex; gap: 8px; align-items: center; padding: 0 4px 6px; flex-wrap: wrap; }
 .restpill { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px 0 9px; border-radius: 999px; background: var(--field); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .restpill::after { content: ""; position: absolute; inset: -7px -4px; }
@@ -695,6 +704,8 @@ const BODY_PARTS = ['Chest', 'Back', 'Legs', 'Shoulders', 'Arms', 'Core'];
 const EQUIPMENT = ['Barbell', 'Dumbbell', 'Machine', 'Cable', 'Bodyweight'];
 const SET_TYPES = ['N', 'W', 'D', 'F'];
 const TYPE_NAMES = { N: 'Normal', W: 'Warm-up', D: 'Drop set', F: 'Failure' };
+/* key, label, kind: w = weight unit, p = percent, l = length unit */
+const MEASURES = [['weight', 'Body weight', 'w'], ['fat', 'Body fat', 'p'], ['neck', 'Neck', 'l'], ['chest', 'Chest', 'l'], ['waist', 'Waist', 'l'], ['hips', 'Hips', 'l'], ['arm', 'Upper arm', 'l'], ['thigh', 'Thigh', 'l'], ['calf', 'Calf', 'l']];
 const PR_NAMES = { weight: 'Weight', volume: 'Volume', e1rm: '1RM', reps: 'Reps' };
 
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -797,10 +808,11 @@ function seedTemplates() {
 function defaultState() {
   return {
     version: STORE_VERSION,
-    settings: { unit: 'kg', theme: 'dark', rest: 120, sound: true, vibrate: true, awake: true, barKg: 20, barLb: 45 },
+    settings: { unit: 'kg', theme: 'dark', rest: 120, sound: true, vibrate: true, awake: true, barKg: 20, barLb: 45, len: 'cm' },
     customExercises: [],
     templates: seedTemplates(),
     history: [],
+    body: [],          // one entry per day: { day: 'YYYY-MM-DD', values: { weight, waist, ... } }
     active: null,
     rest: null,
     statsEx: null
@@ -898,6 +910,12 @@ function fmtDur(ms) {
 const fmtDate = (ts, o = { weekday: 'short', month: 'short', day: 'numeric' }) => new Date(ts).toLocaleDateString('en-US', o);
 const fmtTime = ts => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const dayKey = ts => { const d = new Date(ts); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+/* Noon on a 'YYYY-MM-DD' day, or 0 if it is not a real date. */
+const dayTime = day => {
+  if (typeof day !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(day)) return 0;
+  const [y, m, d] = day.split('-').map(Number), t = new Date(y, m - 1, d, 12).getTime();
+  return dayKey(t) === day ? t : 0;
+};
 function weekStart(ts) {
   const d = new Date(ts);
   d.setHours(0, 0, 0, 0);
@@ -1097,7 +1115,8 @@ function normalizeState(raw, strict) {
     vibrate: st.vibrate !== false,
     awake: st.awake !== false,
     barKg: num(st.barKg, 100) ?? 20,
-    barLb: num(st.barLb, 200) ?? 45
+    barLb: num(st.barLb, 200) ?? 45,
+    len: st.len === 'in' || st.len === 'cm' ? st.len : st.unit === 'lb' ? 'in' : 'cm'
   };
   const known = new Set(LIBRARY.map(e => e.id));
   out.customExercises = (Array.isArray(raw.customExercises) ? raw.customExercises : [])
@@ -1154,6 +1173,16 @@ function normalizeState(raw, strict) {
   if (out.active && isObj(raw.rest) && num(raw.rest.end, 9e15) != null && num(raw.rest.total, 9e6)) {
     out.rest = { end: raw.rest.end, total: raw.rest.total, left: num(raw.rest.left, 9e6), label: str(raw.rest.label), setUid: str(raw.rest.setUid) };
   }
+  if (raw.body !== undefined && !Array.isArray(raw.body)) bad('The backup has an invalid body list.');
+  const days = new Map();
+  for (const e of Array.isArray(raw.body) ? raw.body : []) {
+    if (!isObj(e) || !dayTime(e.day) || !isObj(e.values)) { bad('The backup contains an invalid body entry.'); continue; }
+    for (const [k] of MEASURES) {
+      const v = num(e.values[k], 9999);
+      if (v > 0) days.set(e.day, { ...days.get(e.day), [k]: v });
+    }
+  }
+  out.body = [...days].map(([day, values]) => ({ day, values })).sort((a, b) => a.day.localeCompare(b.day));
   out.statsEx = typeof raw.statsEx === 'string' && known.has(raw.statsEx) ? raw.statsEx : null;
   return out;
 }
@@ -1668,7 +1697,7 @@ function autosize(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight 
    8. UI RENDER FUNCTIONS
    ============================================================ */
 const TABS = [['workout', 'Workout', 'dumbbell'], ['history', 'History', 'clock'], ['exercises', 'Exercises', 'list'], ['stats', 'Stats', 'chart'], ['settings', 'Settings', 'gear']];
-const ui = { tab: 'workout', histMode: 'list', month: null, day: null, open: new Set(), bar: 'workouts', metric: 'e1rm', muscleWeek: '0' };
+const ui = { tab: 'workout', histMode: 'list', month: null, day: null, open: new Set(), bar: 'workouts', metric: 'e1rm', muscleWeek: '0', statsView: 'training', measure: 'weight' };
 
 const topBar = (title, right = '', extra = '') => `<header class="bar"><div class="bar-row"><h1>${title}</h1>${right}</div>${extra}</header>`;
 
@@ -2098,11 +2127,13 @@ function statsExercise() {
   return best || [...exIndex.keys()][0] || null;
 }
 function renderStatsTab() {
+  const views = seg('statsView', [['training', 'Training'], ['body', 'Body']], ui.statsView, 'Stats view');
+  if (ui.statsView === 'body') { renderBody(views); return; }
   const total = S.history.reduce((a, w) => a + workoutStats(w).volume, 0), now = new Date();
   const prs = S.history.filter(w => { const d = new Date(w.start); return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); }).reduce((a, w) => a + w.prCount, 0);
   const streak = weeklyStreak();
   const tile = (icon, l, v, u = '') => `<div class="card tile"><span>${ic(icon)}${l}</span><b>${v}${u ? `<small>${u}</small>` : ''}</b></div>`;
-  $('#v-stats').innerHTML = topBar('Stats') + `<div class="content">
+  $('#v-stats').innerHTML = topBar('Stats', views) + `<div class="content">
     <div class="tiles">${tile('dumbbell', 'Total workouts', fmtInt(S.history.length))}${tile('flame', 'Weekly streak', streak, streak === 1 ? 'week' : 'weeks')}${tile('weight', 'Total volume', fmtCompact(total), unit())}${tile('trophy', 'PRs this month', prs)}</div>
     <section class="card panel"><h2>Weekly activity</h2><p class="lede" id="barLede"></p>${seg('bar', [['workouts', 'Workouts'], ['volume', 'Volume']], ui.bar, 'Weekly measure')}<div class="chart" id="barChart"></div></section>
     <section class="card panel"><h2>Sets per muscle</h2><p class="lede" id="muscleLede"></p>${seg('muscle', [['0', 'This week'], ['1', 'Last week']], ui.muscleWeek, 'Week')}<div id="muscles" style="margin-top:12px"></div></section>
@@ -2149,6 +2180,96 @@ function drawMuscles() {
   const total = Object.values(data).reduce((a, b) => a + b, 0);
   $('#muscleLede').textContent = total ? `${plural(total, 'working set')}, warm-ups not counted` : 'No sets logged in this week yet';
   $('#muscles').innerHTML = BODY_PARTS.map(b => `<div class="mrow"><span>${b}</span><span class="mtrack" aria-hidden="true"><i style="width:${data[b] / max * 100}%"></i></span><b>${data[b]}</b></div>`).join('');
+}
+
+/* ---------- Body weight & measurements ---------- */
+const measureUnit = kind => kind === 'w' ? unit() : kind === 'l' ? S.settings.len : '%';
+const measureText = (v, kind) => kind === 'p' ? `${fmtW(v)}%` : `${fmtW(v)} ${measureUnit(kind)}`;
+const measureSeries = k => S.body.filter(e => e.values[k] != null).map(e => ({ x: dayTime(e.day), y: e.values[k] }));
+function renderBody(views) {
+  const logged = MEASURES.filter(([k]) => measureSeries(k).length);
+  const cur = logged.find(([k]) => k === ui.measure) || logged[0];
+  const log = `<button class="btn primary block" data-act="bodyLog" style="margin-top:14px">${ic('plus')}Log Measurements</button>`;
+  let panels = `<div class="empty">${ic('scale')}<h3>Nothing logged yet</h3><p>Add your weight or a measurement to see how it changes over time.</p></div>`;
+  if (cur) {
+    const [key, name, kind] = cur, pts = measureSeries(key), last = pts.at(-1), diff = Math.round((last.y - pts[0].y) * 100) / 100;
+    const change = pts.length < 2 ? `Logged ${fmtDate(last.x, { month: 'short', day: 'numeric' })}`
+      : `${diff ? `${diff > 0 ? 'Up' : 'Down'} ${measureText(Math.abs(diff), kind)}` : 'No change'} since ${fmtDate(pts[0].x, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+    const row = e => {
+      const text = MEASURES.filter(([k]) => e.values[k] != null).map(([k, n, u]) => `${n} ${measureText(e.values[k], u)}`).join(' · ');
+      return `<button class="row" data-act="bodyEdit" data-day="${e.day}"><span class="row-t"><b>${fmtDate(dayTime(e.day), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</b><small>${esc(text)}</small></span>${ic('right')}</button>`;
+    };
+    panels = `<section class="card panel">
+        <div class="chips wrap" role="group" aria-label="Measurement">${logged.map(([k, n]) => `<button class="chip" data-act="bodyMetric" data-k="${k}" aria-pressed="${k === key}">${n}</button>`).join('')}</div>
+        <p class="now"><b>${measureText(last.y, kind)}</b><span>${change}</span></p>
+        <div class="chart" id="bodyChart"></div>
+      </section>
+      <h2 class="group-t">Entries</h2>
+      <div class="card group entries">${[...S.body].reverse().map(row).join('')}</div>`;
+  }
+  $('#v-stats').innerHTML = topBar('Stats', views) + `<div class="content">${log}${panels}</div>`;
+  if (cur) {
+    const [key, name, kind] = cur, pts = measureSeries(key);
+    lineChart($('#bodyChart'), { series: [{ name: name.toLowerCase(), color: 'var(--blue)', pts }], fmt: v => measureText(v, kind), label: `${name} over ${plural(pts.length, 'day')}. Latest ${measureText(pts.at(-1).y, kind)}.` });
+  }
+}
+function refreshBody() {
+  const view = $('#v-stats'), y = view.scrollTop;
+  renderStatsTab();
+  view.scrollTop = y;
+}
+/* Without a day: add to a date (blank fields leave that day's values alone).
+   With a day: edit that entry, where clearing a field removes the value. */
+function bodySheet(day) {
+  const entry = day ? S.body.find(e => e.day === day) : null;
+  const today = dayKey(Date.now());
+  const field = ([k, n, kind]) => {
+    const last = measureSeries(k).at(-1);
+    return `<label><span class="field-l">${n} (${measureUnit(kind)})</span><input class="input" data-m="${k}" type="text" inputmode="decimal" autocomplete="off" value="${entry?.values[k] != null ? fmtW(entry.values[k]) : ''}" placeholder="${!entry && last ? fmtW(last.y) : ''}"></label>`;
+  };
+  const h = openSheet({
+    title: entry ? fmtDate(dayTime(day), { month: 'short', day: 'numeric', year: 'numeric' }) : 'Log Measurements',
+    tall: true,
+    body: `${entry ? '' : `<label class="field-l" for="bodyDay" style="margin-top:4px">Date</label><input class="input" id="bodyDay" type="date" value="${today}" max="${today}">`}
+      <p class="muted body-hint">Fill in only what you measured.${!entry && S.body.length ? ' Grey numbers are your last ones and are not saved.' : ''}</p>
+      <div class="measures">${MEASURES.map(field).join('')}</div>
+      ${entry ? `<button class="btn danger block" data-act="bodyDelete" style="margin-top:18px">${ic('trash')}Delete Entry</button>` : ''}`,
+    foot: '<button class="btn primary block" data-act="bodySave">Save</button>',
+    on: {
+      bodySave: () => {
+        const date = entry ? day : $('#bodyDay', h.el).value;
+        if (!dayTime(date) || date > today) { flag($('#bodyDay', h.el), 'Pick a date up to today.'); return; }
+        const values = {};
+        for (const input of $$('[data-m]', h.el)) {
+          const k = input.dataset.m, raw = input.value.trim();
+          if (!raw) continue;
+          const v = /^\d+([.,]\d+)?$/.test(raw) ? parseNum(raw, true) : null;
+          if (!(v > 0) || (k === 'fat' && v >= 100)) { flag(input, 'Enter a number above zero.'); return; }
+          // An untouched field keeps its stored precision, which matters after a unit conversion
+          values[k] = entry?.values[k] != null && fmtW(entry.values[k]) === raw ? entry.values[k] : v;
+        }
+        if (!Object.keys(values).length) { flag($('[data-m]', h.el), entry ? 'Keep one value, or delete the entry.' : 'Fill in at least one value.'); return; }
+        const old = S.body.find(e => e.day === date);
+        S.body = [...S.body.filter(e => e.day !== date), { day: date, values: entry ? values : { ...old?.values, ...values } }].sort((a, b) => a.day.localeCompare(b.day));
+        if (!measureSeries(ui.measure).length || !(ui.measure in values)) ui.measure = Object.keys(values)[0];
+        save();
+        h.close();
+        refreshBody();
+        toast('Measurements saved', { kind: 'green', icon: 'check' });
+      },
+      bodyDelete: () => {
+        S.body = S.body.filter(e => e !== entry);
+        save();
+        h.close();
+        refreshBody();
+        toast('Entry deleted', { action: 'Undo', fn: () => {
+          if (!S.body.some(e => e.day === entry.day)) S.body = [...S.body, entry].sort((a, b) => a.day.localeCompare(b.day));
+          save();
+          if (ui.tab === 'stats') refreshBody();
+        } });
+      }
+    }
+  });
 }
 
 /* ---------- Plate calculator ---------- */
@@ -2252,6 +2373,7 @@ function renderSettingsTab() {
     <h2 class="group-t" style="margin-top:12px">Preferences</h2>
     <div class="card group">
       <div class="row">${ic('scale')}<span class="row-t"><b>Units</b></span>${seg('unit', [['kg', 'kg'], ['lb', 'lb']], s.unit, 'Weight unit')}</div>
+      <div class="row">${ic('scale')}<span class="row-t"><b>Measurements</b></span>${seg('len', [['cm', 'cm'], ['in', 'in']], s.len, 'Length unit')}</div>
       <div class="row">${ic('moon')}<span class="row-t"><b>Theme</b></span>${seg('theme', [['dark', 'Dark'], ['light', 'Light']], s.theme, 'Theme')}</div>
     </div>
     <h2 class="group-t">Rest timer</h2>
@@ -2527,13 +2649,14 @@ function restSheet(cur, allowDefault, fn) {
 /* ---------- Settings actions ---------- */
 function hasWeights() {
   const any = l => l.some(e => e.sets.some(s => s.weight || s.tw));
-  return S.history.some(w => any(w.exercises)) || S.templates.some(t => any(t.exercises)) || (S.active && any(S.active.exercises));
+  return S.body.some(e => e.values.weight) || S.history.some(w => any(w.exercises)) || S.templates.some(t => any(t.exercises)) || (S.active && any(S.active.exercises));
 }
 function setUnit(to, convert) {
   if (convert) {
     const f = to === 'lb' ? 2.2046226218 : 1 / 2.2046226218, c = v => v == null ? v : Math.round(v * f * 1000) / 1000;
     const all = [...S.history, ...S.templates, ...(S.active ? [S.active] : [])];
     for (const w of all) for (const e of w.exercises) for (const s of e.sets) { s.weight = c(s.weight); if ('tw' in s) s.tw = c(s.tw); }
+    for (const e of S.body) if (e.values.weight != null) e.values.weight = c(e.values.weight);
   }
   S.settings.unit = to;
   recalcHistory();
@@ -2542,6 +2665,15 @@ function setUnit(to, convert) {
   renderDock();
   renderTab();
   toast(convert ? `Weights converted to ${to}` : `Units set to ${to}`, { kind: 'green', icon: 'check' });
+}
+/* Each length has a known unit, so switching always converts. */
+function setLength(to) {
+  if (to === S.settings.len) return;
+  // Inches keep two more decimals than centimetres, so switching back restores the exact number
+  const f = to === 'in' ? 1 / 2.54 : 2.54, places = to === 'in' ? 1e6 : 1e4;
+  for (const e of S.body) for (const [k, , kind] of MEASURES) if (kind === 'l' && e.values[k] != null) e.values[k] = Math.round(e.values[k] * f * places) / places;
+  S.settings.len = to;
+  save();
 }
 function askUnit(to, segEl) {
   if (to === unit()) return;
@@ -2590,7 +2722,7 @@ function importText(text) {
     return;
   }
   confirmSheet({
-    title: 'Replace your data?', msg: `The backup has ${plural(next.history.length, 'workout')}, ${plural(next.templates.length, 'template')} and ${plural(next.customExercises.filter(e => !e.archived).length, 'custom exercise')}. It replaces everything stored here now.`,
+    title: 'Replace your data?', msg: `The backup has ${plural(next.history.length, 'workout')}, ${plural(next.templates.length, 'template')}, ${plural(next.customExercises.filter(e => !e.archived).length, 'custom exercise')} and ${plural(next.body.length, 'day')} of body measurements. It replaces everything stored here now.`,
     actions: [{ label: 'Import Backup', kind: 'primary', fn: () => { S = next; ui.open.clear(); ui.day = ui.month = null; renderAll(); save(); toast('Backup imported', { kind: 'green', icon: 'check' }); } }]
   });
 }
@@ -2631,6 +2763,9 @@ const ACT = {
     plateSheet(at < 0 ? null : ex.sets[at].weight ?? hintFor(ex, at).weight);
   },
   install,
+  bodyLog: () => bodySheet(),
+  bodyEdit: t => bodySheet(t.dataset.day),
+  bodyMetric: t => { ui.measure = t.dataset.k; refreshBody(); },
   exRest: t => { const { ex } = ctx(t); restSheet(ex.rest, true, v => { ex.rest = v; save(); renderCard(ex); }); },
   exMenu: t => {
     const { ex } = ctx(t), list = S.active.exercises, i = list.indexOf(ex);
@@ -2764,7 +2899,7 @@ const ACT = {
     if (S.history.some(w => !w.sample)) confirmSheet({ title: 'Add sample history?', msg: 'Example workouts will be mixed in with your own, which changes your stats and records. Export a backup first if you want to undo this later.', actions: [{ label: 'Add Sample Workouts', kind: 'primary', fn: go }] });
     else go();
   },
-  clearAll: () => confirmSheet({ title: 'Clear all data?', msg: `This deletes ${plural(S.history.length, 'workout')}, your templates and custom exercises, and brings back the starter templates. It cannot be undone.`, actions: [{ label: 'Clear Everything', kind: 'danger', fn: () => {
+  clearAll: () => confirmSheet({ title: 'Clear all data?', msg: `This deletes ${plural(S.history.length, 'workout')}, your templates, custom exercises and body measurements, and brings back the starter templates. It cannot be undone.`, actions: [{ label: 'Clear Everything', kind: 'danger', fn: () => {
     const keep = S.settings;
     S = defaultState();
     S.settings = keep;
@@ -2781,7 +2916,9 @@ const SEG = {
   muscle: v => { ui.muscleWeek = v; drawMuscles(); },
   metric: v => { ui.metric = v; drawLine(); },
   unit: askUnit,
-  theme: v => { S.settings.theme = v; applyTheme(); save(); }
+  theme: v => { S.settings.theme = v; applyTheme(); save(); },
+  statsView: v => { ui.statsView = v; renderStatsTab(); $('#v-stats').scrollTop = 0; },
+  len: setLength
 };
 
 document.addEventListener('click', e => {

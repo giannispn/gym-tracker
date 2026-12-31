@@ -11,6 +11,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Gym Tracker">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="format-detection" content="telephone=no">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%232f80ed'/%3E%3Cg stroke='%23fff' stroke-width='5' stroke-linecap='round'%3E%3Cpath d='M22 32h20M20 20v24M44 20v24M12 26v12M52 26v12'/%3E%3C/g%3E%3C/svg%3E">
 <style>
@@ -336,6 +337,24 @@ button:disabled { cursor: default; }
 .xcard { padding: 12px 10px 12px; margin-bottom: 14px; }
 .xcard-head { display: flex; align-items: flex-start; gap: 10px; padding: 2px 0 6px 4px; align-items: center; }
 .xcard-name { flex: 1; min-width: 0; text-align: left; font-size: 17px; font-weight: 700; letter-spacing: -.02em; color: var(--blue-text); min-height: 44px; padding: 8px 0; line-height: 1.25; border-radius: 8px; overflow-wrap: anywhere; }
+.restpill.plates .ic { color: var(--sub); }
+.plate-in { display: flex; align-items: center; gap: 10px; }
+.plate-in .input { text-align: center; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.plate-in button { flex: none; width: 52px; height: 52px; border-radius: 14px; background: var(--field); display: grid; place-items: center; }
+.loadout { display: flex; align-items: center; justify-content: center; gap: 3px; height: 118px; margin-top: 18px; position: relative; }
+.loadout::before { content: ""; position: absolute; left: 8%; right: 8%; top: 50%; height: 6px; margin-top: -3px; border-radius: 4px; background: var(--line); }
+.loadout i { position: relative; width: 18px; border-radius: 5px; background: var(--blue); }
+.loadout em { position: relative; width: 8px; height: 30px; margin-right: 6px; border-radius: 3px; background: var(--sub); }
+.plate-out { text-align: center; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.plate-out b { display: block; font-size: 17px; font-weight: 700; }
+.plate-out small { display: block; color: var(--sub); font-size: 13px; margin-top: 4px; }
+.mrow { display: grid; grid-template-columns: 78px minmax(0, 1fr) 30px; align-items: center; gap: 10px; min-height: 34px; font-size: 14px; }
+.mrow span:first-child { color: var(--sub); font-weight: 600; }
+.mrow .mtrack { height: 14px; display: block; }
+.mrow .mtrack i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--blue); }
+.mrow b { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.steps { margin: 0 0 16px; padding-left: 20px; }
+.steps li { margin-bottom: 8px; }
 .xcard-tools { display: flex; gap: 8px; align-items: center; padding: 0 4px 6px; flex-wrap: wrap; }
 .restpill { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px 0 9px; border-radius: 999px; background: var(--field); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .restpill::after { content: ""; position: absolute; inset: -7px -4px; }
@@ -773,7 +792,7 @@ function seedTemplates() {
 function defaultState() {
   return {
     version: STORE_VERSION,
-    settings: { unit: 'kg', theme: 'dark', rest: 120, sound: true, vibrate: true },
+    settings: { unit: 'kg', theme: 'dark', rest: 120, sound: true, vibrate: true, awake: true, barKg: 20, barLb: 45 },
     customExercises: [],
     templates: seedTemplates(),
     history: [],
@@ -1070,7 +1089,10 @@ function normalizeState(raw, strict) {
     theme: st.theme === 'light' ? 'light' : 'dark',
     rest: num(st.rest, 3600) ?? 120,
     sound: st.sound !== false,
-    vibrate: st.vibrate !== false
+    vibrate: st.vibrate !== false,
+    awake: st.awake !== false,
+    barKg: num(st.barKg, 100) ?? 20,
+    barLb: num(st.barLb, 200) ?? 45
   };
   const known = new Set(LIBRARY.map(e => e.id));
   out.customExercises = (Array.isArray(raw.customExercises) ? raw.customExercises : [])
@@ -1641,7 +1663,7 @@ function autosize(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight 
    8. UI RENDER FUNCTIONS
    ============================================================ */
 const TABS = [['workout', 'Workout', 'dumbbell'], ['history', 'History', 'clock'], ['exercises', 'Exercises', 'list'], ['stats', 'Stats', 'chart'], ['settings', 'Settings', 'gear']];
-const ui = { tab: 'workout', histMode: 'list', month: null, day: null, open: new Set(), bar: 'workouts', metric: 'e1rm' };
+const ui = { tab: 'workout', histMode: 'list', month: null, day: null, open: new Set(), bar: 'workouts', metric: 'e1rm', muscleWeek: '0' };
 
 const topBar = (title, right = '', extra = '') => `<header class="bar"><div class="bar-row"><h1>${title}</h1>${right}</div>${extra}</header>`;
 
@@ -1740,7 +1762,7 @@ function exCard(ex) {
   const e = exercise(ex.exId), rest = restOf(ex);
   return `<article class="card xcard" data-ex="${esc(ex.uid)}">
     <div class="xcard-head">${exTile(ex.exId, 'sm')}<button class="xcard-name" data-act="exDetail" data-id="${esc(ex.exId)}">${esc(e.name)}</button><button class="iconbtn" data-act="exMenu" aria-label="Options for ${esc(e.name)}">${ic('more')}</button></div>
-    <div class="xcard-tools"><span class="tag">${esc(e.body)}</span><button class="restpill" data-act="exRest" aria-label="Rest timer: ${fmtRest(rest)}">${ic('timer')}${fmtRest(rest)}</button></div>
+    <div class="xcard-tools"><span class="tag">${esc(e.body)}</span><button class="restpill" data-act="exRest" aria-label="Rest timer: ${fmtRest(rest)}">${ic('timer')}${fmtRest(rest)}</button>${usesPlates(e) ? `<button class="restpill plates" data-act="plates">${ic('weight')}Plates</button>` : ''}</div>
     <textarea class="note" rows="1" maxlength="300" placeholder="Add a note" aria-label="Note for ${esc(e.name)}">${esc(ex.note)}</textarea>
     <div class="set-head" aria-hidden="true"><span>Set</span><span>Previous</span><span>Weight <i>${unit()}</i></span><span>Reps</span><span>✓</span><span></span></div>
     <div class="sets">${ex.sets.map((s, i) => setRow(ex, i)).join('')}</div>
@@ -2078,6 +2100,7 @@ function renderStatsTab() {
   $('#v-stats').innerHTML = topBar('Stats') + `<div class="content">
     <div class="tiles">${tile('dumbbell', 'Total workouts', fmtInt(S.history.length))}${tile('flame', 'Weekly streak', streak, streak === 1 ? 'week' : 'weeks')}${tile('weight', 'Total volume', fmtCompact(total), unit())}${tile('trophy', 'PRs this month', prs)}</div>
     <section class="card panel"><h2>Weekly activity</h2><p class="lede" id="barLede"></p>${seg('bar', [['workouts', 'Workouts'], ['volume', 'Volume']], ui.bar, 'Weekly measure')}<div class="chart" id="barChart"></div></section>
+    <section class="card panel"><h2>Sets per muscle</h2><p class="lede" id="muscleLede"></p>${seg('muscle', [['0', 'This week'], ['1', 'Last week']], ui.muscleWeek, 'Week')}<div id="muscles" style="margin-top:12px"></div></section>
     <section class="card panel"><h2>Progression</h2><div id="progress"></div></section>
   </div>`;
   const id = statsExercise();
@@ -2085,6 +2108,7 @@ function renderStatsTab() {
     ? `<button class="picker-btn" data-act="statsPick">${exIcon(id)}<span>${esc(exercise(id).name)}</span>${ic('down')}</button>${seg('metric', [['e1rm', 'Est. 1RM'], ['weight', 'Max Weight'], ['session', 'Volume']], ui.metric, 'Progression measure')}<div class="chart" id="lineChart"></div>`
     : `<div class="empty" style="padding:28px 12px 20px">${ic('spark')}<h3>No sessions to chart</h3><p>Finish a workout, or load sample history from Settings to see how this looks.</p><button class="btn tint" data-act="tab" data-tab="settings">Open Settings</button></div>`;
   drawBar();
+  drawMuscles();
   drawLine();
 }
 function drawBar() {
@@ -2105,6 +2129,115 @@ function drawLine() {
   lineChart(el, { series: [{ name, color: 'var(--blue)', pts }], fmt: v => `${ui.metric === 'session' ? fmtInt(v) : fmtW(Math.round(v * 10) / 10)} ${unit()}`, label: `${exercise(id).name} ${name} over ${plural(pts.length, 'session')}. Latest ${fmtInt(pts.at(-1).y)} ${unit()}.` });
 }
 
+/* Working sets per body part for one Monday-to-Sunday week (0 = this week). */
+function muscleSets(weeksAgo) {
+  const start = weekStart(addDays(weekStart(Date.now()), -7 * weeksAgo));
+  const out = Object.fromEntries(BODY_PARTS.map(b => [b, 0]));
+  for (const w of S.history) {
+    if (weekStart(w.start) !== start) continue;
+    for (const e of w.exercises) out[exercise(e.exId).body] += e.sets.filter(isWorking).length;
+  }
+  return out;
+}
+function drawMuscles() {
+  const data = muscleSets(+ui.muscleWeek), max = Math.max(1, ...Object.values(data));
+  const total = Object.values(data).reduce((a, b) => a + b, 0);
+  $('#muscleLede').textContent = total ? `${plural(total, 'working set')}, warm-ups not counted` : 'No sets logged in this week yet';
+  $('#muscles').innerHTML = BODY_PARTS.map(b => `<div class="mrow"><span>${b}</span><span class="mtrack" aria-hidden="true"><i style="width:${data[b] / max * 100}%"></i></span><b>${data[b]}</b></div>`).join('');
+}
+
+/* ---------- Plate calculator ---------- */
+const PLATES = { kg: [25, 20, 15, 10, 5, 2.5, 1.25], lb: [45, 35, 25, 10, 5, 2.5] };
+const BARS = { kg: [20, 15, 10], lb: [45, 35, 25] };
+/* The T-bar row loads one end only, so "per side" would be wrong for it. */
+const usesPlates = e => e.equip === 'Barbell' && e.id !== 't-bar-row';
+function platesFor(target, bar, u) {
+  let left = Math.max(0, (target - bar) / 2);
+  const side = [];
+  for (const p of PLATES[u]) while (left >= p - 1e-6) { side.push(p); left -= p; }
+  return { side, total: bar + 2 * side.reduce((a, b) => a + b, 0) };
+}
+function plateSheet(start) {
+  const u = unit(), key = u === 'kg' ? 'barKg' : 'barLb', step = u === 'kg' ? 2.5 : 5;
+  let target = start ?? S.settings[key];
+  const h = openSheet({
+    title: 'Plate Calculator',
+    body: `<label class="field-l" for="plateW" style="margin-top:4px">Total weight (${u})</label>
+      <div class="plate-in"><button data-act="pDown" aria-label="Less weight">${ic('minus')}</button><input class="input" id="plateW" type="text" inputmode="decimal" autocomplete="off" value="${fmtW(target)}"><button data-act="pUp" aria-label="More weight">${ic('plus')}</button></div>
+      <span class="field-l">Bar (${u})</span><div class="chips wrap" role="group" aria-label="Bar weight">${BARS[u].map(b => `<button class="chip" data-act="pBar" data-v="${b}" aria-pressed="${S.settings[key] === b}">${b}</button>`).join('')}</div>
+      <div id="plateResult" aria-live="polite"></div>`,
+    on: {
+      pDown: () => set(Math.max(0, target - step)),
+      pUp: () => set(target + step),
+      pBar: t => {
+        S.settings[key] = +t.dataset.v;
+        save();
+        $$('[data-act="pBar"]', h.el).forEach(b => b.setAttribute('aria-pressed', b === t));
+        draw();
+      }
+    }
+  });
+  const input = $('#plateW', h.el);
+  const set = v => { target = v; input.value = fmtW(v); draw(); };
+  function draw() {
+    const bar = S.settings[key], { side, total } = platesFor(target, bar, u), top = PLATES[u][0];
+    const short = Math.round((target - total) * 100) / 100;
+    $('#plateResult', h.el).innerHTML = `<div class="loadout" aria-hidden="true"><em></em>${side.map(p => `<i style="height:${34 + 76 * Math.sqrt(p / top)}px"></i>`).join('')}</div>
+      <p class="plate-out"><b>${target < bar ? 'Lighter than the bar' : side.length ? `${side.map(fmtW).join(' + ')} per side` : 'Just the bar'}</b>
+      <small>${target >= bar && short > 0 ? `Closest is ${fmtW(total)} ${u}, ${fmtW(short)} ${u} short` : `${fmtW(total)} ${u} on the bar`}</small></p>`;
+  }
+  input.addEventListener('input', () => { target = parseNum(input.value, true) ?? 0; draw(); });
+  draw();
+}
+
+/* ---------- Phone: install, offline, screen awake ---------- */
+let installPrompt = null, wakeLock = null, wakeBusy = false;
+const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+/* Holds a screen wake lock exactly while a workout is running and the setting is on. */
+async function syncWakeLock() {
+  const want = !!S.active && S.settings.awake && !document.hidden;
+  if (!navigator.wakeLock || wakeBusy || want === !!wakeLock) return;
+  wakeBusy = true;
+  try {
+    if (want) {
+      const lock = await navigator.wakeLock.request('screen');
+      lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+      wakeLock = lock;
+    } else {
+      const lock = wakeLock;
+      wakeLock = null;
+      await lock.release();
+    }
+  } catch (err) { /* low battery or not allowed: the screen just behaves as usual */ }
+  wakeBusy = false;
+}
+async function install() {
+  if (isInstalled()) { toast('It is already running as an app.'); return; }
+  if (installPrompt) {
+    const p = installPrompt;
+    installPrompt = null;
+    p.prompt();
+    return;
+  }
+  const hosted = location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname);
+  openSheet({
+    title: 'Add to home screen',
+    body: (hosted ? '' : '<p class="msg">This copy is opened as a file. To install it and use it offline, first put the app folder on a web address that starts with https.</p>') +
+      '<ol class="steps"><li><b>iPhone:</b> open the address in Safari, tap Share, then Add to Home Screen.</li><li><b>Android:</b> open it in Chrome, tap the menu, then Add to Home screen or Install app.</li></ol>',
+    foot: '<button class="btn primary block" data-act="closeSheet">Done</button>'
+  });
+}
+/* The manifest and offline cache only work over http(s); a double-clicked file skips them. */
+function setupPwa() {
+  if (!location.protocol.startsWith('http')) return;
+  const link = document.createElement('link');
+  link.rel = 'manifest';
+  link.href = 'manifest.webmanifest';
+  document.head.append(link);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(err => console.warn('Offline support is unavailable.', err));
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; });
+}
+
 /* ---------- Settings tab ---------- */
 function renderSettingsTab() {
   const s = S.settings;
@@ -2121,6 +2254,11 @@ function renderSettingsTab() {
       <button class="row" data-act="defaultRest">${ic('timer')}<span class="row-t"><b>Default duration</b><small>For exercises without their own timer</small></span><span class="val">${fmtRest(s.rest)}</span>${ic('right')}</button>
       <div class="row">${ic('bell')}<span class="row-t"><b>Sound</b><small>Chime when rest ends</small></span>${sw('sound', 'Sound')}</div>
       <div class="row">${ic('phone')}<span class="row-t"><b>Vibration</b><small>${navigator.vibrate ? 'Buzz when rest ends' : 'Not supported by this browser'}</small></span>${sw('vibrate', 'Vibration')}</div>
+      <div class="row">${ic('moon')}<span class="row-t"><b>Keep screen on</b><small>${navigator.wakeLock ? 'While a workout is running' : 'Needs a supporting browser and a web address'}</small></span>${sw('awake', 'Keep screen on')}</div>
+    </div>
+    <h2 class="group-t">On your phone</h2>
+    <div class="card group">
+      ${btn('install', 'download', 'Add to home screen', isInstalled() ? 'Already running as an app' : 'Open it like any other app')}
     </div>
     <h2 class="group-t">Your data</h2>
     <div class="card group">
@@ -2481,6 +2619,13 @@ const ACT = {
   cancelWorkout: () => confirmSheet({ title: 'Cancel workout?', msg: 'The sets you logged in this session will be lost.', cancel: 'Keep Training', actions: [{ label: 'Cancel Workout', kind: 'danger', fn: () => { endActive(); renderTab(); toast('Workout cancelled'); } }] }),
   addExercise: () => openPicker({ title: 'Add Exercises', multi: true, onPick: addExercises }),
   exDetail: t => openExercise(t.dataset.id),
+  plates: t => {
+    const { ex } = ctx(t);
+    const i = ex.sets.findIndex(s => !s.done);
+    const at = i < 0 ? ex.sets.length - 1 : i;
+    plateSheet(at < 0 ? null : ex.sets[at].weight ?? hintFor(ex, at).weight);
+  },
+  install,
   exRest: t => { const { ex } = ctx(t); restSheet(ex.rest, true, v => { ex.rest = v; save(); renderCard(ex); }); },
   exMenu: t => {
     const { ex } = ctx(t), list = S.active.exercises, i = list.indexOf(ex);
@@ -2628,6 +2773,7 @@ const ACT = {
 const SEG = {
   histMode: v => { ui.histMode = v; ui.day = null; ui.month = null; drawHistory(); },
   bar: v => { ui.bar = v; drawBar(); },
+  muscle: v => { ui.muscleWeek = v; drawMuscles(); },
   metric: v => { ui.metric = v; drawLine(); },
   unit: askUnit,
   theme: v => { S.settings.theme = v; applyTheme(); save(); }
@@ -2680,7 +2826,7 @@ $('#importFile').addEventListener('change', async e => {
 });
 
 document.addEventListener('pointerdown', unlockAudio, { passive: true });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { if (saveTimer) save(); } else tick(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (saveTimer) save(); } else tick(); syncWakeLock(); });
 window.addEventListener('pagehide', () => { if (saveTimer) save(); });
 // Another tab changed the data: follow it instead of overwriting it later
 window.addEventListener('storage', e => {
@@ -2699,6 +2845,8 @@ if (window.ResizeObserver) new ResizeObserver(() => $('#app').style.setProperty(
 S = loadState();
 if (S.rest && restLeft() <= -5000) S.rest = null;   // it ran out while the app was closed
 renderAll();
+setupPwa();
+setInterval(syncWakeLock, 1000);   // follows start, finish, cancel, import and the setting
 setInterval(tick, 250);
 </script>
 </body>

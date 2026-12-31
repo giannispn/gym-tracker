@@ -177,6 +177,11 @@ button:disabled { cursor: default; }
    APP FRAME, VIEWS, TAB BAR
    ============================================================ */
 .app { position: relative; width: 100%; height: 100vh; height: 100dvh; margin: 0 auto; background: var(--ambient), var(--bg); overflow: hidden; isolation: isolate; }
+/* An iPhone home-screen app with a translucent status bar reports 100% and 100dvh short by the
+   height of that bar, leaving a dead strip at the bottom. 100vh is the real screen there. */
+@media (display-mode: standalone) {
+  html, body, .app { height: 100vh; }
+}
 @media (min-width: 520px) {
   .app { max-width: 480px; box-shadow: 0 0 0 1px var(--hair), 0 0 90px rgba(0, 0, 0, .35); }
   [data-theme="light"] .app { box-shadow: 0 0 0 1px var(--hair), 0 0 70px rgba(30, 40, 65, .08); }
